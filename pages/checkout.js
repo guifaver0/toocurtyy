@@ -17,8 +17,12 @@ export default function Checkout() {
   const [shippingError, setShippingError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [orderResult, setOrderResult] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   const shippingRequest = useRef(0);
+  const submittingRef = useRef(false);
+  const pixInputRef = useRef(null);
 
   const [form, setForm] = useState({
     name: '',
@@ -65,6 +69,33 @@ export default function Checkout() {
       style: 'currency',
       currency: 'BRL',
     });
+
+  // =====================================
+  // COPIAR CÓDIGO PIX
+  // =====================================
+
+  async function copyPixCode() {
+    const code = orderResult?.payment?.qr_code;
+
+    if (!code) return;
+
+    setCopyError('');
+    setCopied(false);
+
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      if (pixInputRef.current) {
+        pixInputRef.current.focus();
+        pixInputRef.current.select();
+      }
+
+      setCopyError(
+        'Não foi possível copiar automaticamente. Copie o código selecionado manualmente.'
+      );
+    }
+  }
 
   function updateField(event) {
     const { name, value } = event.target;
@@ -169,7 +200,9 @@ export default function Checkout() {
       }
 
       if (!Array.isArray(shippingData.options)) {
-        throw new Error('Resposta inválida do serviço de frete.');
+        throw new Error(
+          'Resposta inválida do serviço de frete.'
+        );
       }
 
       const options = shippingData.options
@@ -208,10 +241,18 @@ export default function Checkout() {
     }
   }
 
+  // =====================================
+  // REGISTRAR PEDIDO E GERAR PIX
+  // =====================================
+
   async function finishOrder(event) {
     event.preventDefault();
 
-    if (submitting || shippingLoading) return;
+    if (
+      submittingRef.current ||
+      submitting ||
+      shippingLoading
+    ) return;
 
     const required = [
       'name',
@@ -240,6 +281,12 @@ export default function Checkout() {
       return;
     }
 
+    if (payment !== 'pix') {
+      alert('O pagamento por cartão ainda não está disponível.');
+      return;
+    }
+
+    submittingRef.current = true;
     setSubmitting(true);
 
     try {
@@ -255,6 +302,7 @@ export default function Checkout() {
         headers: {
           'Content-Type': 'application/json',
         },
+        cache: 'no-store',
         body: JSON.stringify({
           customer: {
             name: form.name,
@@ -270,42 +318,46 @@ export default function Checkout() {
             city: form.city,
             state: form.state,
           },
-          payment_method:
-            payment === 'card' ? 'credit_card' : 'pix',
-
+          payment_method: 'pix',
           shipping_service_id: shipping.id,
-
           items,
         }),
       });
 
       const result = await response.json();
 
-      if (!response.ok) {
+      if (!response.ok || !result.success) {
         throw new Error(
           result.error || 'Não foi possível registrar seu pedido.'
         );
       }
 
-      localStorage.removeItem('toocurty-cart');
-
-      // Utilizar os dados retornados pelo backend
       setOrderResult(result);
-
       setCart([]);
+
+      try {
+        localStorage.removeItem('toocurty-cart');
+      } catch {
+        console.warn('Não foi possível limpar o carrinho local.');
+      }
 
     } catch (error) {
       console.error('Erro ao finalizar pedido:', error);
 
-      alert(error.message || 'Erro ao registrar pedido.');
+      alert(
+        'Não foi possível confirmar o registro do pedido. Verifique se ele foi criado antes de tentar novamente.'
+      );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
   if (!loaded) return <p>LOADING CHECKOUT...</p>;
 
-  // PÁGINA DE CONFIRMAÇÃO DO PEDIDO
+  // =====================================
+  // CONFIRMAÇÃO DO PEDIDO E PAGAMENTO PIX
+  // =====================================
 
   if (orderResult) {
     const finalTotal =
@@ -316,6 +368,21 @@ export default function Checkout() {
     const deliveryDays =
       orderResult.delivery_days != null
         ? Number(orderResult.delivery_days)
+        : null;
+
+    const pix = orderResult.payment;
+
+    const hasPix =
+      orderResult.payment_method === 'pix' &&
+      pix?.success === true &&
+      typeof pix.qr_code === 'string' &&
+      pix.qr_code.length > 0;
+
+    const qrImage =
+      hasPix &&
+      typeof pix.qr_code_base64 === 'string' &&
+      /^[A-Za-z0-9+/=\r\n]+$/.test(pix.qr_code_base64)
+        ? `data:image/png;base64,${pix.qr_code_base64}`
         : null;
 
     return (
@@ -363,14 +430,119 @@ export default function Checkout() {
 
             <p>
               PAGAMENTO:
-              <strong>PENDENTE</strong>
+              <strong>
+                {hasPix ? 'AGUARDANDO PIX' : 'PENDENTE'}
+              </strong>
             </p>
           </div>
+
+          {hasPix && (
+            <section className="pix-box">
+              <span className="pix-label">
+                PAY WITH PIX.
+              </span>
+
+              <h2>
+                {formatPrice(pix.total ?? finalTotal)}
+              </h2>
+
+              {qrImage && (
+                <div className="qr-wrapper">
+                  <img
+                    src={qrImage}
+                    alt="QR Code para pagamento PIX"
+                    className="qr-code"
+                  />
+                </div>
+              )}
+
+              <p className="pix-instructions">
+                {qrImage
+                  ? 'Escaneie o QR Code com o aplicativo do seu banco ou utilize o código PIX abaixo.'
+                  : 'Copie o código PIX abaixo para realizar o pagamento.'}
+              </p>
+
+              <label
+                className="copy-label"
+                htmlFor="pix-code"
+              >
+                PIX COPIA E COLA
+              </label>
+
+              <input
+                id="pix-code"
+                ref={pixInputRef}
+                className="pix-code"
+                value={pix.qr_code}
+                readOnly
+                onClick={(event) =>
+                  event.target.select()
+                }
+              />
+
+              <button
+                type="button"
+                className="copy-button"
+                onClick={copyPixCode}
+              >
+                {copied
+                  ? '✓ CÓDIGO COPIADO'
+                  : 'COPIAR CÓDIGO PIX'}
+              </button>
+
+              <div aria-live="polite">
+                {copyError && (
+                  <p className="copy-error">
+                    {copyError}
+                  </p>
+                )}
+
+                {copied && (
+                  <p className="copy-feedback">
+                    Código copiado com sucesso.
+                  </p>
+                )}
+              </div>
+
+              <div className="payment-status">
+                <span className="status-dot" />
+                AGUARDANDO PAGAMENTO
+              </div>
+
+              <p className="test-notice">
+                AMBIENTE DE TESTE — NÃO REALIZE
+                PAGAMENTOS REAIS.
+              </p>
+
+              <p className="pix-warning">
+                Não atualize ou feche esta página.
+                A recuperação do PIX ainda não está
+                disponível.
+              </p>
+            </section>
+          )}
+
+          {!hasPix && (
+            <div className="payment-error" role="alert">
+              <strong>PAYMENT PENDING.</strong>
+
+              <p>
+                {orderResult.payment_error ||
+                  'O pagamento ainda não está disponível.'}
+              </p>
+
+              <p>
+                Seu pedido está registrado.
+                Não crie outro pedido para tentar novamente.
+              </p>
+            </div>
+          )}
 
           <p className="pending">
             O prazo de entrega começa a contar após
             a confirmação do pagamento.
-            Pagamento indisponível nesta etapa de teste.
+            A confirmação automática ainda não está
+            disponível nesta etapa de teste.
           </p>
 
           <a href="/">RETURN TO STORE ↗️</a>
@@ -379,7 +551,7 @@ export default function Checkout() {
         <style jsx>{`
           .success {
             min-height: 100vh;
-            padding: 40px 20px;
+            padding: 45px 20px;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -400,7 +572,7 @@ export default function Checkout() {
           h1 {
             font-size: clamp(35px, 7vw, 65px);
             letter-spacing: -3px;
-            margin: 45px 0 15px;
+            margin: 35px 0 15px;
           }
 
           .success > p {
@@ -441,11 +613,148 @@ export default function Checkout() {
             text-align: right;
           }
 
+          .pix-box {
+            width: 100%;
+            max-width: 400px;
+            box-sizing: border-box;
+            padding: 25px;
+            border: 1px solid #d6d4cb;
+            margin-top: 5px;
+          }
+
+          .pix-label {
+            display: block;
+            font-size: 12px;
+            font-weight: bold;
+            letter-spacing: 2px;
+          }
+
+          .pix-box h2 {
+            font-size: 30px;
+            letter-spacing: -1px;
+            margin: 15px 0 20px;
+          }
+
+          .qr-wrapper {
+            display: inline-flex;
+            justify-content: center;
+            align-items: center;
+            padding: 15px;
+            background: #ffffff;
+          }
+
+          .qr-code {
+            display: block;
+            width: 190px;
+            height: 190px;
+            max-width: 100%;
+            object-fit: contain;
+          }
+
+          .pix-instructions {
+            font-size: 11px;
+            line-height: 1.8;
+            color: #777;
+            margin: 20px 0;
+          }
+
+          .copy-label {
+            display: block;
+            text-align: left;
+            font-size: 9px;
+            letter-spacing: 1px;
+            margin-bottom: 8px;
+          }
+
+          .pix-code {
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #deddd5;
+            background: #eeece5;
+            padding: 13px;
+            color: #202f65;
+            font-size: 11px;
+            outline-color: #202f65;
+          }
+
+          .copy-button {
+            display: block;
+            width: 100%;
+            padding: 17px 10px;
+            background: #202f65;
+            color: white;
+            border: none;
+            font-size: 10px;
+            letter-spacing: 1px;
+            cursor: pointer;
+            margin-top: 10px;
+            transition: opacity 0.2s;
+          }
+
+          .copy-button:hover {
+            opacity: 0.85;
+          }
+
+          .copy-feedback {
+            color: #38734d;
+            font-size: 10px;
+          }
+
+          .copy-error {
+            color: #9a273d;
+            font-size: 10px;
+            line-height: 1.6;
+          }
+
+          .payment-status {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 8px;
+            font-size: 9px;
+            letter-spacing: 1px;
+            margin-top: 22px;
+          }
+
+          .status-dot {
+            width: 7px;
+            height: 7px;
+            background: #b28c42;
+            border-radius: 50%;
+          }
+
+          .test-notice {
+            font-size: 9px;
+            line-height: 1.6;
+            color: #9a273d;
+            margin: 18px 0 0;
+          }
+
+          .pix-warning {
+            font-size: 10px;
+            color: #777;
+            line-height: 1.6;
+            margin-bottom: 0;
+          }
+
+          .payment-error {
+            width: 100%;
+            max-width: 400px;
+            box-sizing: border-box;
+            padding: 20px;
+            border: 1px solid #d6d4cb;
+            font-size: 11px;
+            line-height: 1.7;
+            color: #9a273d;
+          }
+
           .success .pending {
             max-width: 400px;
             color: #777;
             font-size: 10px;
             line-height: 1.6;
+            margin-top: 20px;
           }
 
           a {
@@ -453,6 +762,23 @@ export default function Checkout() {
             color: #202f65;
             font-size: 11px;
             letter-spacing: 1px;
+          }
+
+          @media (max-width: 380px) {
+            .pix-box {
+              padding: 18px;
+            }
+
+            .details {
+              padding: 18px;
+            }
+          }
+        `}</style>
+
+        <style jsx global>{`
+          body {
+            margin: 0;
+            background: #f8f7f2;
           }
         `}</style>
       </>
@@ -731,6 +1057,7 @@ export default function Checkout() {
                       payment === 'pix' ? 'selected' : ''
                     }`}
                     onClick={() => setPayment('pix')}
+                    aria-pressed={payment === 'pix'}
                   >
                     <span>PIX</span>
                     <small>Instant payment</small>
@@ -740,21 +1067,19 @@ export default function Checkout() {
 
                   <button
                     type="button"
-                    className={`payment ${
-                      payment === 'card' ? 'selected' : ''
-                    }`}
-                    onClick={() => setPayment('card')}
+                    className="payment unavailable"
+                    disabled
                   >
                     <span>CREDIT CARD</span>
-                    <small>Credit card installments</small>
+                    <small>Coming soon</small>
 
-                    <b>{payment === 'card' ? '✓' : '○'}</b>
+                    <b>○</b>
                   </button>
 
                   <p className="notice">
-                    O pagamento ainda não está ativo.
-                    Nesta etapa, apenas registraremos
-                    seu pedido para teste.
+                    O QR Code e o código PIX serão
+                    disponibilizados após o registro do pedido.
+                    Pagamento em ambiente de teste.
                   </p>
                 </section>
               </div>
@@ -851,9 +1176,16 @@ export default function Checkout() {
                   }
                 >
                   {submitting
-                    ? 'REGISTERING ORDER...'
-                    : 'REGISTER ORDER ↗️'}
+                    ? 'GENERATING PIX...'
+                    : 'CONTINUE TO PAYMENT ↗️'}
                 </button>
+
+                {submitting && (
+                  <p className="checkout-warning" role="status">
+                    Estamos registrando seu pedido e gerando
+                    o PIX. Aguarde e não feche esta página.
+                  </p>
+                )}
 
                 {!shipping && (
                   <p className="checkout-warning">
@@ -1129,6 +1461,11 @@ export default function Checkout() {
         .payment.selected {
           border: 1px solid #202f65;
           background: #f0f0ed;
+        }
+
+        .payment.unavailable {
+          opacity: 0.5;
+          cursor: not-allowed;
         }
 
         .payment span {
