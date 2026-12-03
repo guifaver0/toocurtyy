@@ -272,6 +272,9 @@ export default function Checkout() {
           },
           payment_method:
             payment === 'card' ? 'credit_card' : 'pix',
+
+          shipping_service_id: shipping.id,
+
           items,
         }),
       });
@@ -286,10 +289,8 @@ export default function Checkout() {
 
       localStorage.removeItem('toocurty-cart');
 
-      setOrderResult({
-        ...result,
-        shippingEstimate: shipping,
-      });
+      // Utilizar os dados retornados pelo backend
+      setOrderResult(result);
 
       setCart([]);
 
@@ -308,12 +309,14 @@ export default function Checkout() {
 
   if (orderResult) {
     const finalTotal =
-      Number(orderResult.total) +
-      Number(orderResult.shippingEstimate?.price ?? 0);
+      orderResult.grand_total != null
+        ? Number(orderResult.grand_total)
+        : null;
 
-    const deliveryDays = orderResult.shippingEstimate
-      ? totalDeliveryDays(orderResult.shippingEstimate)
-      : null;
+    const deliveryDays =
+      orderResult.delivery_days != null
+        ? Number(orderResult.delivery_days)
+        : null;
 
     return (
       <>
@@ -340,15 +343,21 @@ export default function Checkout() {
 
             <p>
               TOTAL DA COMPRA:
-              <strong>{formatPrice(finalTotal)}</strong>
+              <strong>
+                {finalTotal !== null &&
+                Number.isFinite(finalTotal)
+                  ? formatPrice(finalTotal)
+                  : 'Indisponível'}
+              </strong>
             </p>
 
             <p>
               ENTREGA:
               <strong>
-                {deliveryDays !== null
+                {deliveryDays !== null &&
+                Number.isFinite(deliveryDays)
                   ? `Até ${deliveryDays} dias úteis`
-                  : 'A calcular'}
+                  : 'A confirmar'}
               </strong>
             </p>
 
@@ -359,9 +368,9 @@ export default function Checkout() {
           </div>
 
           <p className="pending">
-            Valores e prazos estimados. Frete ainda não
-            registrado no pedido e pagamento indisponível
-            nesta etapa de teste.
+            O prazo de entrega começa a contar após
+            a confirmação do pagamento.
+            Pagamento indisponível nesta etapa de teste.
           </p>
 
           <a href="/">RETURN TO STORE ↗️</a>
