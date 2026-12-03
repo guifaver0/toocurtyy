@@ -123,7 +123,6 @@ export default function Checkout() {
     setShippingOptions([]);
 
     try {
-      // Consulta o endereço pelo ViaCEP
       const cepResponse = await fetch(
         `https://viacep.com.br/ws/${cep}/json/`
       );
@@ -148,7 +147,6 @@ export default function Checkout() {
         state: cepData.uf || '',
       }));
 
-      // Consulta o frete pelo backend
       const shippingResponse = await fetch('/api/shipping', {
         method: 'POST',
         headers: {
@@ -306,11 +304,25 @@ export default function Checkout() {
 
   if (!loaded) return <p>LOADING CHECKOUT...</p>;
 
+  // PÁGINA DE CONFIRMAÇÃO DO PEDIDO
+
   if (orderResult) {
+    const finalTotal =
+      Number(orderResult.total) +
+      Number(orderResult.shippingEstimate?.price ?? 0);
+
+    const deliveryDays = orderResult.shippingEstimate
+      ? totalDeliveryDays(orderResult.shippingEstimate)
+      : null;
+
     return (
       <>
         <Head>
           <title>ORDER RECEIVED — TOOCURTY</title>
+          <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1"
+          />
         </Head>
 
         <main className="success">
@@ -322,93 +334,34 @@ export default function Checkout() {
 
           <div className="details">
             <p>
-              PEDIDO: <strong>#{orderResult.order_id}</strong>
+              PEDIDO:
+              <strong>#{orderResult.order_id}</strong>
             </p>
 
             <p>
-              TOTAL DOS PRODUTOS:{' '}
+              TOTAL DA COMPRA:
+              <strong>{formatPrice(finalTotal)}</strong>
+            </p>
+
+            <p>
+              ENTREGA:
               <strong>
-                {formatPrice(orderResult.total)}
+                {deliveryDays !== null
+                  ? `Até ${deliveryDays} dias úteis`
+                  : 'A calcular'}
               </strong>
             </p>
 
-            {orderResult.shippingEstimate && (
-              <>
-                <p>
-                  TRANSPORTADORA:{' '}
-                  <strong>
-                    {orderResult.shippingEstimate.company}
-                    {' — '}
-                    {orderResult.shippingEstimate.name}
-                  </strong>
-                </p>
-
-                <p>
-                  FRETE ESTIMADO:{' '}
-                  <strong>
-                    {formatPrice(
-                      orderResult.shippingEstimate.price
-                    )}
-                  </strong>
-                </p>
-
-                <p>
-                  PRODUÇÃO:{' '}
-                  <strong>
-                    Até {PRODUCTION_DAYS} dias úteis
-                  </strong>
-                </p>
-
-                <p>
-                  TRANSPORTE:{' '}
-                  <strong>
-                    {orderResult.shippingEstimate.delivery_time}
-                    {' dias úteis'}
-                  </strong>
-                </p>
-
-                <p>
-                  PRAZO TOTAL ESTIMADO:{' '}
-                  <strong>
-                    Até {totalDeliveryDays(
-                      orderResult.shippingEstimate
-                    )} dias úteis
-                  </strong>
-                </p>
-
-                <p>
-                  TOTAL ESTIMADO:{' '}
-                  <strong>
-                    {formatPrice(
-                      Number(orderResult.total) +
-                      Number(orderResult.shippingEstimate.price)
-                    )}
-                  </strong>
-                </p>
-              </>
-            )}
-
             <p>
-              PAGAMENTO: <strong>PENDENTE</strong>
-            </p>
-          </div>
-
-          <div className="production-message">
-            <strong>MADE TO ORDER.</strong>
-
-            <p>
-              Nossas peças são produzidas especialmente
-              para você. O prazo de entrega inclui até
-              {' '}{PRODUCTION_DAYS} dias úteis de produção,
-              além do prazo da transportadora, contados
-              a partir da confirmação do pagamento.
+              PAGAMENTO:
+              <strong>PENDENTE</strong>
             </p>
           </div>
 
           <p className="pending">
-            O frete exibido é uma cotação e ainda não foi
-            registrado no pedido. O pagamento também não está
-            ativo. Seu pedido ainda não está confirmado como pago.
+            Valores e prazos estimados. Frete ainda não
+            registrado no pedido e pagamento indisponível
+            nesta etapa de teste.
           </p>
 
           <a href="/">RETURN TO STORE ↗️</a>
@@ -425,6 +378,8 @@ export default function Checkout() {
             text-align: center;
             color: #202f65;
             background: #f8f7f2;
+            font-family: Arial, Helvetica, sans-serif;
+            box-sizing: border-box;
           }
 
           .success > span {
@@ -439,49 +394,56 @@ export default function Checkout() {
             margin: 45px 0 15px;
           }
 
+          .success > p {
+            font-size: 14px;
+          }
+
           .details {
             box-sizing: border-box;
             width: 100%;
             max-width: 400px;
-            margin: 25px 0;
-            padding: 20px;
+            margin: 25px 0 15px;
+            padding: 25px;
             background: #eeece5;
             text-align: left;
             font-size: 12px;
           }
 
-          .production-message {
-            box-sizing: border-box;
-            width: 100%;
-            max-width: 400px;
-            padding: 18px;
-            background: #eeece5;
-            border-left: 3px solid #202f65;
-            text-align: left;
+          .details p {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            margin: 0;
+            padding: 13px 0;
+            border-bottom: 1px solid #d6d4cb;
           }
 
-          .production-message strong {
-            font-size: 11px;
-            letter-spacing: 1px;
+          .details p:first-child {
+            padding-top: 0;
           }
 
-          .production-message p {
-            font-size: 11px;
-            line-height: 1.7;
-            margin: 8px 0 0;
+          .details p:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
           }
 
-          .pending {
+          .details strong {
+            text-align: right;
+          }
+
+          .success .pending {
             max-width: 400px;
             color: #777;
-            font-size: 12px;
-            line-height: 1.7;
+            font-size: 10px;
+            line-height: 1.6;
           }
 
           a {
-            margin-top: 30px;
+            margin-top: 25px;
             color: #202f65;
             font-size: 11px;
+            letter-spacing: 1px;
           }
         `}</style>
       </>
